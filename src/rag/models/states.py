@@ -69,6 +69,7 @@ class ComplexTranscriptSummary(BaseModel):
     )
 
     key_insights: List[str] = Field(default_factory=list, description="Ключевые инсайты, риски и неопределенности")
+    open_questions: List[str] = Field(default_factory=list, description="Открытые вопросы встречи")
     next_steps: List[str] = Field(default_factory=list, description="Следующие шаги")
 
 

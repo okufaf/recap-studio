@@ -1,4 +1,9 @@
 /.venv
+node_modules/
+frontend/dist/
+/data/
+/outputs/
+*.pyc
 /.idea
 /temp
 /models
@@ -6,3 +11,5 @@
 .htpasswd.txt
 .htpasswd
 .env
+.cursor/
+AGENTS.md

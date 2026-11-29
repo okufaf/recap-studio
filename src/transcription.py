@@ -8,7 +8,6 @@ from pathlib import Path
 import pandas as pd
 import requests
 import torch
-import torchaudio
 import whisperx
 from dotenv import load_dotenv
 from pyannote.audio import Pipeline
@@ -100,7 +99,7 @@ def _call_with_ssl_fallback(action, *, description: str):
     try:
         return action()
     except Exception as exc:
-        if _INSECURE_SSL_ENABLED or not _is_ssl_error(exc):
+        if _INSECURE_SSL_ENABLED or not _is_ssl_error(exc) or _ssl_flag not in {"1", "true", "yes"}:
             raise
         log.warning("%s: ошибка SSL, повтор без проверки сертификата: %s", description, exc)
         _enable_insecure_hf_ssl()
@@ -109,15 +108,23 @@ def _call_with_ssl_fallback(action, *, description: str):
 
 class TranscriptionPipeline:
     def __init__(self, whisper_model: str | None = None, device: str | None = None):
-        self.device = device or config["device"] or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = device or os.getenv("WHISPER_DEVICE") or config["device"]
+        if not self.device or self.device == "auto":
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        elif self.device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError(
+                "WHISPER_DEVICE=cuda, но CUDA недоступна в PyTorch. "
+                "Установите CUDA-сборку PyTorch и проверьте драйвер NVIDIA."
+            )
 
-        self.model_name = whisper_model or config["models"]["whisper"]
+        self.model_name = whisper_model or os.getenv("WHISPER_MODEL") or config["models"]["whisper"]
         self.batch_size = config["batch_size"]
         self.language = config["language"]
 
         self.compute_type = config["compute_type"]
         if self.device == "cpu" and self.compute_type not in ["int8", "int8_float32"]:
             self.compute_type = "int8"
+        log.info("WhisperX device=%s, compute_type=%s, model=%s", self.device, self.compute_type, self.model_name)
 
         diarization_cfg = config.get("diarization", {}) or {}
         self.num_speakers = diarization_cfg.get("num_speakers")
@@ -295,8 +302,7 @@ class TranscriptionPipeline:
         audio_np = whisperx.load_audio(path)
         if audio_np is None or getattr(audio_np, "size", 0) == 0:
             raise RuntimeError(
-                "Аудиофайл пустой или не содержит звука. "
-                "Запишите встречу заново, выбрав микрофон в параметрах Windows."
+                "Аудиофайл пустой или не содержит звука."
             )
 
         waveform = torch.from_numpy(audio_np).unsqueeze(0)
@@ -318,7 +324,7 @@ class TranscriptionPipeline:
         self.load_whisper()
 
         log.info("Transcribing...")
-        audio_np = waveform.squeeze().numpy()
+        audio_np = waveform.squeeze(0).numpy()
 
         result = self.whisper_model.transcribe(
             audio_np,
@@ -355,12 +361,23 @@ class TranscriptionPipeline:
         self.align_metadata = None
         self.free_memory()
 
-    def run(self, audio_path: str):
+    def run(self, audio_path: str, progress=None):
         try:
+            if progress:
+                progress("transcribing", 18)
             # 1. Получаем исходные waveform, sample_rate и промежуточный result
             waveform, sample_rate, result = self.transcribe(audio_path)
-            # 2. Выравнивание
-            aligned = self.align(waveform, sample_rate, result)
+            if progress:
+                progress("aligning", 38)
+            if not result["segments"]:
+                return waveform, sample_rate, result
+            try:
+                aligned = self.align(waveform, sample_rate, result)
+            except ValueError as exc:
+                if "align-model" not in str(exc) and "alignment model" not in str(exc).lower():
+                    raise
+                log.warning("No alignment model for %s, using segment timestamps", result["language"])
+                aligned = result
 
             # Освобождаем память от Whisper перед diarization
             self.whisper_model = None
@@ -376,10 +393,11 @@ class TranscriptionPipeline:
                 torch.cuda.synchronize()
 
             # 3. Получаем финальную структуру с диаризацией спикеров
+            if progress:
+                progress("diarizing", 49)
             final = self.diarize(waveform, sample_rate, aligned)
-            
+
             return waveform, sample_rate, final
-            
+
         finally:
             self._cleanup_models()
-            

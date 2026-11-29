@@ -5,10 +5,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-import librosa
-import noisereduce as nr
-import soundfile as sf
-
 _EMPTY_META_VALUES = {
     "",
     "не указана",
@@ -107,7 +103,10 @@ def process_media(input_path: str, output_path: str, reduce_noise: bool = False)
         temp_wav = tmp_file.name
 
     command = [
-        "ffmpeg", "-y", "-i", str(input_file),
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-protocol_whitelist", "file,pipe",
+        "-format_whitelist", "aac,aiff,asf,avi,flac,matroska,webm,mov,mp3,ogg,wav",
+        "-i", str(input_file),
         "-vn", "-acodec", "pcm_s16le",
         "-ar", "16000", "-ac", "1", temp_wav
     ]
@@ -135,15 +134,19 @@ def process_media(input_path: str, output_path: str, reduce_noise: bool = False)
             stderr_text = str(stderr)
         raise RuntimeError(f"Ошибка обработки медиа через ffmpeg: {stderr_text}")
 
-    if reduce_noise:
-        y, sr = librosa.load(temp_wav, sr=16000)
-        reduced_noise = nr.reduce_noise(y=y, sr=sr, prop_decrease=0.8)
-        sf.write(output_path, reduced_noise, sr)
-    else:
-        os.replace(temp_wav, output_path)
+    try:
+        if reduce_noise:
+            import librosa
+            import noisereduce as nr
+            import soundfile as sf
 
-    if os.path.exists(temp_wav):
-        os.remove(temp_wav)
+            y, sr = librosa.load(temp_wav, sr=16000)
+            reduced_noise = nr.reduce_noise(y=y, sr=sr, prop_decrease=0.8, chunk_size=160_000)
+            sf.write(output_path, reduced_noise, sr)
+        else:
+            os.replace(temp_wav, output_path)
+    finally:
+        Path(temp_wav).unlink(missing_ok=True)
 
     return output_path
 

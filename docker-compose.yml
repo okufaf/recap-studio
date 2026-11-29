@@ -1,69 +1,21 @@
-version: '3.8'
-
 services:
-  nginx-proxy:
-    image: nginx:alpine
-    container_name: nginx-proxy
+  web:
+    build:
+      context: .
+      dockerfile: dockerfile
     ports:
-      - "80:80" 
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./.htpasswd:/etc/nginx/.htpasswd:ro
-    networks:
-      - localai_default
-    depends_on:
-      - meeting-app
-    restart: unless-stopped
-
-  meeting-app:
-    build: .
-    container_name: meeting-app
-    # ports: 
-    #   - "6080:6080" 
+      - "127.0.0.1:8000:8000"
     environment:
-      - HF_TOKEN=${HF_TOKEN}
-      - OLLAMA_HOST=http://ollama:11434
-      - DISPLAY=:99
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      LLM: ${LLM:-google/gemini-2.5-flash-lite}
+      LLM_FALLBACK: ${LLM_FALLBACK:-openai/gpt-6-luna}
+      LLM_CONCURRENCY: ${LLM_CONCURRENCY:-3}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-2147483648}
+      SSL_VERIFY: ${SSL_VERIFY:-true}
     volumes:
-      - ./user_files:/app/data
-      - ./chroma_meeting_transcripts:/app/chroma_meeting_transcripts
-    shm_size: '8gb'  
-    networks:
-      - localai_default
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all  
-              capabilities: [gpu, compute, utility, graphics]
-    depends_on:
-      - ollama
+      - ./data:/app/data
+      - ./models:/app/models
     restart: unless-stopped
-
-  ollama:
-    image: ollama/ollama:latest
-    container_name: ollama
-    volumes:
-      - ollama_data:/root/.ollama
-    environment:
-      - OLLAMA_HOST=0.0.0.0
-    networks:
-      - localai_default
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    restart: unless-stopped
-
-networks:
-  localai_default:
-    driver: bridge
-
-volumes:
-  ollama_data:

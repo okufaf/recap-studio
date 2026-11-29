@@ -148,9 +148,10 @@ class ReportCompiler:
         ] + messages
 
         parsed_data: ComplexTranscriptSummary = await structured_llm.ainvoke(all_messages)
-        return self._to_markdown(parsed_data, fallback_date=fallback_date)
+        return self.to_markdown(parsed_data, fallback_date=fallback_date)
 
-    def _to_markdown(self, data: BaseModel, fallback_date: str = "") -> str:
+    @staticmethod
+    def to_markdown(data: BaseModel, fallback_date: str = "") -> str:
         """Конвертирует структурированный объект Pydantic в адаптивный Markdown."""
         md = []
 
@@ -261,6 +262,10 @@ class ReportCompiler:
             md.append("## Следующие шаги")
             for step in data.next_steps:
                 md.append(f"- {step}")
+
+        if getattr(data, "open_questions", None):
+            md.extend(["", "## Открытые вопросы"])
+            md.extend(f"- {question}" for question in data.open_questions)
 
         report = "\n".join(md).strip()
         if fallback_date:
